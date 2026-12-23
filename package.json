@@ -1,0 +1,30 @@
+{
+  "name": "zhishu-math-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "pages": "vite build --mode pages",
+    "offline": "node scripts/offline.mjs",
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "docx": "^9.5.1",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.552.0",
+    "pdfjs-dist": "^5.4.296",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "read-excel-file": "^5.8.8"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "vite": "^7.2.2"
+  }
+}
