@@ -1,13 +1,13 @@
 import React, { useState } from 'react'
 import { FilePick, Button, Tag, Modal, Online, Note } from './ui'
-import { uid, topicSet, splitPaper, infer } from './core'
+import { uid, topicSet, splitPaper, infer, fragmented } from './core'
 import { paperFile, scoresFile, matchScores, checkedRows } from './files'
 import { Plus, Trash2, Check, Download } from 'lucide-react'
 import { template } from './template'
 import Scan from './Scan'
 import { cloud, generate } from './ai'
 import { scanGuide, parseScan } from './vision'
-import { proofread } from './proof'
+import { proofread, mergeScan, cropOnly, pairTranscript } from './proof'
 
 export function TopicsList({ app }) {
   const ts = new Set([
@@ -42,7 +42,10 @@ export default function Import({ app, config, close }) {
     [busy, setBusy] = useState(false)
   const [excelName, setExcelName] = useState(w?.rows?.length ? '已保存的成绩' : '')
   const [source, setSource] = useState(null)
-  const [photos, setPhotos] = useState({})
+  const [missingPages, setMissingPages] = useState('')
+  const [photos, setPhotos] = useState(() =>
+    Object.fromEntries((w?.qs || []).filter((q) => q.clip).map((q) => [q.page + '-' + q.n, q.clip])),
+  )
   const [reviews, setReviews] = useState({})
   const [retrying, retry] = useState(-1)
   const [zoom, setZoom] = useState('')
@@ -63,7 +66,7 @@ export default function Import({ app, config, close }) {
       const items = parseScan(result.answer, q.page)
       if (items.length !== 1 || items[0].n !== q.n) throw Error('重读题号不匹配，原题已保留。')
       const { question, note } = proofread(items[0], clip.proof)
-      suggest({ i, text: question.text, note })
+      suggest({ i, text: question.text, topic: question.topic, note })
     } catch (e) {
       setError(e instanceof TypeError ? '当前网络无法连接模型，请稍后再试。' : e.message)
     } finally {
@@ -82,17 +85,14 @@ export default function Import({ app, config, close }) {
     )
   function accept(data, images) {
     suggest(null)
-    setPhotos(images)
-    const issues = {}
-    const checked = data.map((q) => {
-      const key = q.page + '-' + q.n
-      const { question, note, alternative } = proofread(q, images[key]?.proof)
-      if (note) issues[key] = { note, alternative }
-      return question
-    })
-    setReviews(issues)
+    const allPhotos = { ...photos, ...images }
+    setPhotos(allPhotos)
+    const { checked, reviews: issues } = mergeScan(qs, data, allPhotos)
+    const next = { ...reviews }
+    for (const q of data) delete next[q.page + '-' + q.n]
+    setReviews({ ...next, ...issues })
     setQs(input ? matchScores(checked, input) : checked)
-    setWarn('已应用 AI 识别结果。请检查原卷中的根号、分母、选项和题图，再保存。')
+    setWarn('已填入 AI 转录。原图题继续按原图出卷，未识别的题目也已保留。请检查题号和公式。')
     setError('')
   }
   async function load(f, type) {
@@ -107,15 +107,17 @@ export default function Import({ app, config, close }) {
       } else {
         const d = await paperFile(f)
         setRaw(d.text)
-        setSource(cloud && d.pages ? { file: f, pages: d.pages, id: uid() } : null)
-        setPhotos({})
+        setSource(cloud && d.pages ? { file: f, pages: d.pages, previews: d.previews, id: uid() } : null)
+        setPhotos(d.photos || {})
+        setMissingPages(d.unparsed || '')
         setReviews({})
         suggest(null)
         if (!isEdit || !name) nameSet(bank ? f.name : f.name.replace(/\.\w+$/, ''))
         setWarn(d.warn)
         if (!d.qs.length) {
           setQs([])
-          if (!cloud || !d.pages) setError('未识别到题号。请展开原文，以「1. 」开头分题后重新识别。')
+          if ((!cloud || !d.pages) && !d.unparsed)
+            setError('未识别到题号。请展开原文，以「1. 」开头分题后重新识别。')
           return
         }
         setQs(input ? matchScores(d.qs, input) : d.qs)
@@ -128,13 +130,44 @@ export default function Import({ app, config, close }) {
   }
   function split() {
     const data = splitPaper(raw)
+    if (data.some((q) => fragmented(q.text))) {
+      setError('检测到错序公式，已保留当前题目。请使用原图，或粘贴校对后的题干。')
+      return
+    }
     if (!data.length) {
       setError('请将每道题单独起行，以 1. 或 第1题 开头。')
       return
     }
     setQs(input ? matchScores(data, input) : data)
     setError('')
+    setPhotos({})
+    setReviews({})
+    setMissingPages('')
     setWarn('已从文本分题，请逐题核对。')
+  }
+  async function attachTranscript(file) {
+    setBusy(true)
+    setError('')
+    try {
+      const transcript = await paperFile(file)
+      const paired = pairTranscript(qs, transcript.qs)
+      if (
+        !confirm(
+          '已按题号匹配 ' +
+            paired.length +
+            ' 题。请确认校对稿与当前原卷是同一份练习。将替换题干文字、考点、提示和解析，保留题图和分值。',
+        )
+      )
+        return
+      setQs(paired)
+      setReviews({})
+      suggest(null)
+      setWarn('已按题号合并校对稿。原图保留，逐题取消“使用原图出卷”可改用可编辑的文字。')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
   }
   function save() {
     try {
@@ -152,7 +185,34 @@ export default function Import({ app, config, close }) {
         cleaned.some((q) => !q.n || !Number.isFinite(q.max) || q.max <= 0)
       )
         throw Error('题号不能空缺或重复，每道题满分必须大于 0。')
-      if (cleaned.some((q) => !q.text && bank)) throw Error('备课组原卷必须有题干。')
+      const bad = cleaned.filter((q) => fragmented(q.text))
+      if (bad.length)
+        throw Error(
+          '第 ' +
+            bad.map((q) => q.n).join('、') +
+            ' 题的公式错序。请重新选择原 PDF 进行原图分题，或手动修正。',
+        )
+      if (cleaned.some((q) => !q.text && !q.clip && (bank || q.page)))
+        throw Error('题干和题图不能同时为空。请保留原图，或补充题干。')
+      const count = cleaned.filter((q) => q.clip).length
+      if (
+        (count || missingPages) &&
+        !confirm(
+          [
+            missingPages,
+            count
+              ? '将保存 ' +
+                count +
+                ' 道原图题。请确认题图完整、没有个人信息' +
+                (bank ? '、答案或解析。学生卷将直接使用这些图片。' : '。')
+              : '',
+            '确认已核对并保存？',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        )
+      )
+        return
       if (bank) {
         app.update((db) => ({ ...db, paper: { version: uid(), name: name.trim(), qs: cleaned } }))
         app.notify('已更新备课组原卷。选题方案将重新计算。')
@@ -175,7 +235,9 @@ export default function Import({ app, config, close }) {
       setError(e.message)
     }
   }
-  const confirmed = qs.filter((q) => input?.cols.some((c) => c.n === q.n) && q.text).length
+  const pictured = qs.filter((q) => q.clip).length
+  const damaged = qs.filter((q) => fragmented(q.text)).length
+  const confirmed = qs.filter((q) => input?.cols.some((c) => c.n === q.n) && (q.text || q.clip)).length
   return (
     <Modal
       title={bank ? '备课组原卷 · 导入与校对' : (isEdit ? '校对作业' : '新增作业') + ' · ' + app.c.name}
@@ -250,6 +312,31 @@ export default function Import({ app, config, close }) {
             首张表需含「学号」与「第1题」等列。建议在「满分」行填写各题分值，否则将预填题面分值或观察到的最高分，请务必校正。空白表示缺分。请勿上传姓名或联系方式。
           </p>
         )}
+        {damaged > 0 && (
+          <p role="alert">
+            检测到 {damaged} 道公式错序的旧题。请重新选择原 PDF，工作台会在本机重新分题。
+          </p>
+        )}
+        {pictured > 0 && (
+          <div className="imageNotice">
+            <b>原图模式 · 已保留 {pictured} 道题</b>
+            <p>
+              {bank ? '草稿和 Word 将直接使用原题图。' : '学情分析将直接显示原题图。'}
+              无需联网，可直接核对并保存。要编辑公式，可再用 AI 转录或手动录入。
+            </p>
+            {bank && <span className="small">请确保截图不含答案、页眉或批注。点题图可放大。</span>}
+            <div className="row">
+              <FilePick
+                label="按题号合并校对稿"
+                accept=".txt,.docx"
+                load={attachTranscript}
+                disabled={busy}
+              />
+              <span className="small">可选 · 同一原卷的 TXT 或 Word，可含解析</span>
+            </div>
+          </div>
+        )}
+        {missingPages && <p role="alert">{missingPages}</p>}
         {source && (
           <Scan key={source.id} source={source} app={app} accept={accept} lock={setBusy} busy={busy} />
         )}
@@ -279,7 +366,7 @@ export default function Import({ app, config, close }) {
       <div className="row spread">
         <b>逐题校对 · {qs.length} 题</b>
         <div className="row">
-          {qs.length > 0 && (
+          {qs.length > 0 && !damaged && qs.every((q) => q.text.trim()) && (
             <Online
               app={app}
               label="AI 建议考点"
@@ -398,7 +485,7 @@ export default function Import({ app, config, close }) {
                         <Button
                           kind="primary"
                           onClick={() => {
-                            set(i, { text: suggested.text })
+                            set(i, { text: suggested.text, topic: suggested.topic, clip: q.clip })
                             suggest(null)
                           }}
                         >
@@ -408,18 +495,19 @@ export default function Import({ app, config, close }) {
                       </div>
                     </div>
                   )}
-                  {bank && (
+                  {(bank || q.clip || photos[q.page + '-' + q.n]) && (
                     <label className="inline">
                       <input
                         type="checkbox"
                         checked={!!q.clip}
-                        onChange={(e) =>
-                          set(i, {
-                            clip: e.target.checked ? { src: clip.src, ratio: clip.ratio } : undefined,
-                          })
-                        }
+                        disabled={!q.text.trim() || !photos[q.page + '-' + q.n]}
+                        onChange={(e) => set(i, { clip: e.target.checked ? cropOnly(clip) : undefined })}
                       />
-                      确认截图完整且不含答案，保留原图用于出卷
+                      {q.text.trim()
+                        ? bank
+                          ? '使用原图出卷，取消勾选后改用文字'
+                          : '用原图展示本题'
+                        : '保留原图。录入完整题干后可改用文字。'}
                     </label>
                   )}
                 </div>
@@ -430,12 +518,12 @@ export default function Import({ app, config, close }) {
                   <input value={q.n} onChange={(e) => set(i, { n: e.target.value })} />
                 </label>
                 <label>
-                  题干
+                  {q.clip ? '题干文字（可选）' : '题干'}
                   <textarea
                     value={q.text}
-                    rows={q.page ? 4 : 2}
-                    placeholder="粘贴题干"
-                    onChange={(e) => set(i, { text: e.target.value })}
+                    rows={q.clip && !q.text ? 2 : q.page ? 4 : 2}
+                    placeholder={q.clip ? '已保留题图，可留空' : '粘贴题干'}
+                    onChange={(e) => set(i, { text: e.target.value, clip: q.clip })}
                   />
                 </label>
                 <label>

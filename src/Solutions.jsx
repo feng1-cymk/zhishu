@@ -56,7 +56,7 @@ export default function Solutions({ app, questions, save }) {
           throw Error('第 ' + (i + 1) + ' 题太长，请简化题干后再生成。')
         info('正在生成第 ' + (i + 1) + ' 题解析…')
         timer = setTimeout(() => job.abort('timeout'), 75000)
-        const res = await generate('solve', material, job.signal)
+        const res = await generate('solve', material, job.signal, questions[i].clip?.src)
         clearTimeout(timer)
         if (job.signal.aborted) break
         const { answer, hint } = readSuggestion(res.answer)
@@ -97,8 +97,9 @@ export default function Solutions({ app, questions, save }) {
             disabled={busy}
           />
           <p className="small">
-            每题计 1 次，每批最多 6 题。请核实文字与原卷一致，移除身份信息。只发送年级和勾选的题干给{' '}
-            {provider}，不含截图及成绩。若选中已有解析，采用后将替换原解析。
+            每题计 1 次，每批最多 6 题。确认后会把年级与勾选题目的
+            {pending.some((i) => questions[i].clip) ? '原图或题干文字' : '题干文字'}发送给 {provider}
+            ，不含成绩。请检查所选内容无个人信息。采用后将替换对应解析。
           </p>
           <div className="row">
             <Button
@@ -124,8 +125,14 @@ export default function Solutions({ app, questions, save }) {
                 />
                 第 {i + 1} 题 · {q.answer ? '已有解析' : '待生成'}
               </label>
-              <p>{q.text}</p>
-              {q.clip && <img src={q.clip.src} className="sourceClip" alt="原题截图" />}
+              {q.clip ? (
+                <>
+                  <p className="small">将直接读取这道题的原图</p>
+                  <img src={q.clip.src} className="sourceClip" alt="原题截图" />
+                </>
+              ) : (
+                <p>{q.text}</p>
+              )}
               {answers[i] && (
                 <div className="well">
                   <b>AI 初稿 · {grade} · 待核</b>

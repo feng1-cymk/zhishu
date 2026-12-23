@@ -43,7 +43,7 @@ export default function Scan({ source, app, accept, lock, busy }) {
           result = {}
         for (const n of ps) {
           if (stale) return
-          result[n] = await renderPaperPage(file, n)
+          result[n] = source.previews?.[n] || (await renderPaperPage(file, n))
         }
         if (!stale) {
           setPreviews(result)
@@ -102,7 +102,7 @@ export default function Scan({ source, app, accept, lock, busy }) {
         setFound({ ...updated })
         completed++
       }
-      report('本批已识别 ' + completed + (sub ? ' 道题。' : ' 页。') + ' 请核对题号与数学符号。')
+      apply(updated)
     } catch (e) {
       report('')
       fail(
@@ -125,9 +125,9 @@ export default function Scan({ source, app, accept, lock, busy }) {
   const missing = Object.keys(found).flatMap((p) =>
     Object.keys(originals.current[p] || {}).filter((n) => !found[p].some((q) => q.n === n)),
   )
-  function apply() {
+  function apply(records) {
     try {
-      const data = combinePages(found)
+      const data = combinePages(records)
       if (!data.length) throw Error('没有可用的试题。')
       const images = {}
       for (const q of data) {
@@ -135,7 +135,7 @@ export default function Scan({ source, app, accept, lock, busy }) {
         if (clip && !q.continued) images[q.page + '-' + q.n] = clip
       }
       accept(data, images)
-      report('已填入校对区。请将题干与下方原图逐一比对。')
+      report('已自动填入校对区。请核对转录内容，原图题仍按原图出卷。')
     } catch (e) {
       fail(e.message)
     }
@@ -250,8 +250,14 @@ export default function Scan({ source, app, accept, lock, busy }) {
           {missing.length > 0 && (
             <p className="warmText">对照文字层，可能漏了第 {missing.join('、')} 题。请核对。</p>
           )}
-          <Button disabled={busy} icon={Check} onClick={apply}>
-            用识别结果替换校对区（{rows.length} 段）
+          <Button
+            disabled={busy}
+            icon={Check}
+            onClick={() => {
+              if (confirm('将覆盖相同题号的手动修改，继续吗？')) apply(found)
+            }}
+          >
+            重新填入识别结果（{rows.length} 段）
           </Button>
         </div>
       )}

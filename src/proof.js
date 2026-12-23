@@ -1,4 +1,78 @@
-import { splitPaper } from './core.js'
+import { splitPaper, infer, fragmented } from './core.js'
+
+export function cropOnly(clip) {
+  return { src: clip.src, ratio: clip.ratio }
+}
+export function pairTranscript(original, transcript) {
+  const byNumber = new Map(transcript.map((q) => [q.n, q]))
+  if (
+    byNumber.size !== transcript.length ||
+    original.length !== transcript.length ||
+    new Set(original.map((q) => q.n)).size !== original.length ||
+    original.some((q) => !byNumber.has(q.n))
+  )
+    throw Error('校对稿题号与原卷不完全一致，请检查题号、漏题或重复题。原卷未改动。')
+  return original.map((q) => {
+    const t = byNumber.get(q.n)
+    if (!t.text.trim() || fragmented(t.text))
+      throw Error('校对稿第 ' + q.n + ' 题文字不完整，原卷未改动。')
+    return {
+      ...q,
+      text: t.text,
+      topic: t.topic === '未标注' ? q.topic : t.topic,
+      hint: t.hint || '',
+      answer: t.answer || '',
+      hard: q.hard || t.hard,
+    }
+  })
+}
+// Do not keep the bad OCR as hidden text. Only use readable prose for a
+// provisional subject label. The crop itself is the authoritative question.
+export function originalQuestion(n, page, clip) {
+  const words = clip.words || ''
+  const topic = infer(words)
+  return {
+    n,
+    page,
+    clip: cropOnly(clip),
+    text: '',
+    max: 5,
+    hard: /选做|挑战/.test(words),
+    topic: /圆/.test(topic) || !/常规求最值|导数与单调性/.test(topic) ? topic : '未标注',
+    answer: '',
+    hint: '',
+  }
+}
+export function needsCrops(items, text) {
+  return (
+    items.some((i) => /[\ue000-\uf8ff\ufffd]/.test(i.str || '')) ||
+    fragmented(text) ||
+    splitPaper(text).some((q) => fragmented(q.text))
+  )
+}
+
+// A one-page or single-question reread must never discard the other crops.
+export function mergeScan(existing, incoming, images) {
+  const key = (q) => q.page + '-' + q.n
+  const copies = new Map(existing.filter((q) => q.page && q.n).map((q) => [key(q), q]))
+  const reviews = {}
+  const checked = incoming.map((q) => {
+    const k = key(q),
+      before = copies.get(k)
+    const { question, note, alternative } = proofread(q, images[k]?.proof)
+    if (note) reviews[k] = { note, alternative }
+    if (!before || q.continued) return question
+    return { ...question, clip: before.clip, max: before.max, hard: before.hard || question.hard }
+  })
+  if (!copies.size) return { checked, reviews }
+  const matched = new Map(checked.map((q) => [key(q), q]))
+  const all = existing.map((q) => matched.get(key(q)) || q)
+  for (const q of checked) if (!copies.has(key(q))) all.push(q)
+  return {
+    checked: all.sort((a, b) => (a.page || 0) - (b.page || 0) || Number(a.n) - Number(b.n)),
+    reviews,
+  }
+}
 
 // In older equation editors the top of an extended delimiter identifies its
 // shape. The remaining glyphs just extend it vertically. Use visual x order.

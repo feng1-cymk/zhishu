@@ -13,7 +13,7 @@ import {
   FileUp,
   Check,
 } from 'lucide-react'
-import { pct, fmt, avg } from './core.js'
+import { pct, fmt, avg, fragmented } from './core.js'
 
 export const Button = ({ children, icon: Icon, kind = '', ...rest }) => (
   <button type="button" className={'btn ' + kind} {...rest}>
@@ -113,7 +113,24 @@ export function FilePick({ accept, label, load, disabled = false }) {
     </>
   )
 }
-export function Formula({ value }) {
+export function Formula({ value, clip, number }) {
+  const [zoom, toggle] = useState(false)
+  if (clip)
+    return (
+      <span className="clipScroll displayedClip">
+        <button
+          type="button"
+          aria-label={'放大或还原原卷第 ' + number + ' 题'}
+          aria-pressed={zoom}
+          className={zoom ? 'clipZoomed' : 'clipZoom'}
+          onClick={() => toggle(!zoom)}
+        >
+          <img className="sourceClip" src={clip.src} alt={'原卷第 ' + number + ' 题'} />
+        </button>
+      </span>
+    )
+  if (fragmented(value || ''))
+    return <span className="warmText small">题干中的公式已错序，请重新导入原 PDF。</span>
   return (
     <span className="math">
       {String(value || '')
@@ -292,7 +309,15 @@ export function Trend({ rows, legend = '班级得分率', comparison = '班级�
     </div>
   )
 }
-export function Online({ app, summary, task = 'coach', label = '生成 AI 讲评建议', apply, sample }) {
+export function Online({
+  app,
+  summary,
+  task = 'coach',
+  label = '生成 AI 讲评建议',
+  apply,
+  sample,
+  image,
+}) {
   const [open, setOpen] = useState(false),
     [pasted, setPasted] = useState(''),
     [input, setInput] = useState(''),
@@ -324,12 +349,12 @@ export function Online({ app, summary, task = 'coach', label = '生成 AI 讲评
     if (controller.current || !canSend || !value.trim()) return
     const job = new AbortController()
     controller.current = job
-    const timeout = setTimeout(() => job.abort(), 40000)
+    const timeout = setTimeout(() => job.abort(), image ? 85000 : 40000)
     setBusy(true)
     setMsg('')
     setError('')
     try {
-      const data = await generate(task, value, job.signal)
+      const data = await generate(task, value, job.signal, image)
       if (controller.current !== job) return
       if (apply) useReply(data.answer)
       else setMsg(data.answer)
@@ -425,9 +450,18 @@ export function Online({ app, summary, task = 'coach', label = '生成 AI 讲评
             <details open={!sample && !busy && !msg}>
               <summary>{sample ? '查看或修改生成依据' : '核对发送内容'}</summary>
               <div className="stack compact">
-                <p className="small">
-                  仅发送任务说明与下方文字。请先移除姓名、编号等可识别信息。不会发送原始文件。
-                </p>
+                {image ? (
+                  <>
+                    <p className="small">
+                      确认后会将这道题的原图与下方文字发送给模型。请核实截图完整且不含个人信息。
+                    </p>
+                    <img className="sourceClip" src={image} alt="将发送的题图" />
+                  </>
+                ) : (
+                  <p className="small">
+                    仅发送任务说明与下方文字。请先移除姓名、编号等可识别信息。不会发送原始文件。
+                  </p>
+                )}
                 <details>
                   <summary>查看任务说明</summary>
                   <p className="pre">{instruction(task, !!cloud)}</p>

@@ -184,7 +184,7 @@ function Home({ app }) {
             '第 ' +
             x.n +
             ' 题　' +
-            x.text +
+            (x.text || '仅有题图，本次仅参考考点和得分数据') +
             '　满分人数 ' +
             x.correct +
             ' / ' +
@@ -265,7 +265,7 @@ function Home({ app }) {
               >
                 <div className="qtext">
                   <span>{x.n.padStart(2, '0')}</span>
-                  <Formula value={x.text || x.topic} />
+                  <Formula value={x.text || x.topic} clip={x.clip} number={x.n} />
                   <span className="counter">
                     <NumberSlide value={x.correct} /> / {x.count}
                   </span>
@@ -533,7 +533,7 @@ function Manage({ app, close }) {
       </div>
       <p className="small muted">
         {aiState(app.status)}
-        。仅内置模拟题支持一键生成。在线识题会在确认后发送所选页面图像。其他任务发送前可核对文字。原始文件与逐人小分保留在本机。
+        。仅内置模拟题支持一键生成。看图识题、按图解题会在确认后发送所选页面或题图。其他任务发送前可核对文字。原始文件与逐人小分保留在本机。
         {cloud &&
           '服务由 Cloudflare Workers AI 提供。全站每日最多 80 次，同一网络每日最多 24 次，每分钟 8 次。北京时间早上 8 点重置。'}
       </p>

@@ -19,8 +19,9 @@ export const samePaper = (a, b) =>
       (q, i) =>
         q.n === b.qs[i].n &&
         q.max === b.qs[i].max &&
+        q.clip?.src === b.qs[i].clip?.src &&
         q.text.replace(/\s/g, '') === b.qs[i].text.replace(/\s/g, '') &&
-        (q.text || a.name === b.name),
+        (q.text || q.clip || a.name === b.name),
     )
   )
 export function report(w) {
@@ -131,6 +132,9 @@ export function repeatMiss(reps, topic) {
 }
 export function action(topic) {
   const goals = {
+    直线与圆的位置关系: '先找圆心和半径，再比较弦心距与半径，检查交点与相切条件。',
+    圆的弦与中点: '过圆心作弦的垂线，再用半弦长、弦心距与半径建立关系。',
+    两圆的位置关系: '先求圆心距，再与两半径之和、两半径之差的绝对值比较。',
     [labels[0]]: '先检查每一项是否为正数，再决定能否使用基本不等式。',
     [labels[1]]: '先圈出两项，检验它们的积是否固定，写出取等条件。',
     [labels[2]]: '先找出固定的积，再让学生说明两项相等时是否满足已知条件。',
@@ -143,8 +147,34 @@ export function action(topic) {
     '先展示一道代表题，要求学生标出关键条件并说出第一步。核对原作答后，再安排一道只改变一个条件的题。'
   )
 }
+// A sequence of isolated glyphs cannot be repaired by removing line breaks.
+// PDF operators often paint all superscripts first, then variables and signs.
+export function fragmented(text = '') {
+  if (/[\ue000-\uf8ff\ufffd]/.test(text)) return true
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  let tiny = 0,
+    consecutive = 0
+  for (const line of lines) {
+    if (line.length <= 2 && !/[\u4e00-\u9fff]/.test(line)) {
+      tiny++
+      if (++consecutive >= 5) return true
+    } else consecutive = 0
+  }
+  return tiny >= 5 && tiny * 2 >= lines.length
+}
+export function brokenQuestion(q) {
+  return !q.clip && fragmented(q.text)
+}
 export function infer(text) {
   const t = text.replace(/\s/g, '')
+  if (!/椭圆|双曲线|抛物线|圆锥|圆柱/.test(t)) {
+    if (/两圆|公切线|公共弦|圆.*(?:外切|内切)|圆.*与圆/.test(t)) return '两圆的位置关系'
+    if (/圆/.test(t) && /弦|中点/.test(t)) return '圆的弦与中点'
+    if (/圆/.test(t) && /直线|斜率|圆心|半径|切线|交于|圆上|与圆/.test(t)) return '直线与圆的位置关系'
+  }
   const rules = [
     ['取值范围与取等', /取等|等号|[xX][≥≤]|[xX](?:>=|<=)|[xX]∈[（(【\[]/],
     ['带系数配凑', /配凑|[2-9][uaxy]\+[0-9]*[vby].*最小/],
@@ -167,6 +197,9 @@ export function infer(text) {
 }
 export const topicSet = [
   ...labels,
+  '圆的弦与中点',
+  '直线与圆的位置关系',
+  '两圆的位置关系',
   '函数',
   '导数与单调性',
   '函数零点',
@@ -221,7 +254,8 @@ export function selectPaper(source, stats, chosen, limit = 5) {
   const topics = [...new Set(chosen)]
   const distinct = new Map()
   source.forEach((q) => {
-    const text = q.text.replace(/\s/g, '')
+    if (brokenQuestion(q)) return
+    const text = q.clip ? 'image:' + q.n : q.text.replace(/\s/g, '')
     if (!distinct.has(text) || (!topics.includes(distinct.get(text).topic) && topics.includes(q.topic)))
       distinct.set(text, q)
   })

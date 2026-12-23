@@ -373,7 +373,7 @@ function Questions({ r, app }) {
           </Button>
         </Heading>
         {q.clip && <img className="sourceClip" src={q.clip.src} alt="原题截图" />}
-        <Formula value={q.text || '未录入题干，可在「校对作业」中补全。'} />
+        <Formula clip={q.clip} number={q.n} value={q.text || '未录入题干，可在「校对作业」中补全。'} />
         {q.answer && (
           <details>
             <summary>参考答案</summary>
@@ -428,7 +428,7 @@ function Topics({ app, r }) {
                 <Tag kind={i ? '' : 'warm'}>{q.miss.length} 人失分</Tag>
               </div>
               <p>
-                <Formula value={q.text || '尚未补充原题'} />
+                <Formula clip={q.clip} number={q.n} value={q.text || '尚未补充原题'} />
               </p>
             </div>
           ))}
@@ -526,7 +526,7 @@ function Guidance({ app, r }) {
     r.qs
       .map(
         (q) =>
-          `第${q.n}题 ${q.topic} 得分率${pct(q.rate)} 失分${q.miss.length}/${q.count} 题干${q.text}`,
+          `第${q.n}题 ${q.topic} 得分率${pct(q.rate)} 失分${q.miss.length}/${q.count} 题干${q.text || '无文字，请仅参考考点和得分数据'}`,
       )
       .join('\n')
   return (
@@ -769,7 +769,8 @@ export function Students({ app }) {
           .filter((q, i) => rec.marks[i] !== q.max)
           .map((q) => (
             <div className="line" key={q.n}>
-              第 {q.n} 题 · {q.topic}　{fmt(rec.marks[q.index])} / {q.max}　<Formula value={q.text} />
+              第 {q.n} 题 · {q.topic}　{fmt(rec.marks[q.index])} / {q.max}　
+              <Formula clip={q.clip} number={q.n} value={q.text} />
             </div>
           ))}
         {rec.score === rec.r.full && <p>本次全部满分。</p>}

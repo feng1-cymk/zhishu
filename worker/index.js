@@ -104,7 +104,7 @@ export default {
       )
         return fail('请选择一种备课任务并提供有效材料。', 400)
       if (size(summary) > maxInputBytes) return fail('材料过长。请缩短题干或分批标注。', 413)
-      if (task === 'scan') {
+      if (task === 'scan' || (task === 'solve' && image != null)) {
         if (
           typeof image !== 'string' ||
           image.length > 1400000 ||
@@ -121,7 +121,7 @@ export default {
           {
             role: 'user',
             content:
-              task === 'scan'
+              image != null
                 ? [
                     { type: 'image_url', image_url: { url: image } },
                     { type: 'text', text: summary },

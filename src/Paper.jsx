@@ -14,7 +14,7 @@ import {
   Eye,
   FileText,
 } from 'lucide-react'
-import { mastery, weakList, pct, selectPaper, action } from './core'
+import { mastery, weakList, pct, selectPaper, action, brokenQuestion, fragmented } from './core'
 import { cloud } from './ai'
 import { solveText } from './vision'
 import Solutions, { Grade } from './Solutions'
@@ -38,7 +38,17 @@ function Edit({ app, q, save, close }) {
         <textarea
           rows="3"
           value={item.text}
-          onChange={(e) => set({ ...item, text: e.target.value, clip: undefined, aiSolved: false })}
+          placeholder={item.clip ? '原题见上方图片。如改用文字，请填写完整题目。' : ''}
+          onChange={(e) =>
+            set({
+              ...item,
+              text: e.target.value,
+              clip: undefined,
+              aiSolved: false,
+              answer: '',
+              hint: '',
+            })
+          }
         />
       </label>
       <Grade value={grade} change={changeGrade} />
@@ -67,20 +77,27 @@ function Edit({ app, q, save, close }) {
         标为挑战题
       </label>
       <div className="row spread">
-        <Online
-          app={app}
-          task="solve"
-          label="AI 拟写提示与解答"
-          summary={solveText(item, grade)}
-          apply={(response) => {
-            if (typeof response.answer !== 'string' || typeof response.hint !== 'string')
-              throw Error('请重新生成。')
-            set((x) => ({ ...x, answer: response.answer, hint: response.hint, aiSolved: true }))
-          }}
-        />
+        {(!item.clip || cloud) && (item.clip || (item.text.trim() && !fragmented(item.text))) ? (
+          <Online
+            app={app}
+            image={item.clip?.src}
+            task="solve"
+            label="AI 拟写提示与解答"
+            summary={solveText(item, grade)}
+            apply={(response) => {
+              if (typeof response.answer !== 'string' || typeof response.hint !== 'string')
+                throw Error('请重新生成。')
+              set((x) => ({ ...x, answer: response.answer, hint: response.hint, aiSolved: true }))
+            }}
+          />
+        ) : (
+          <p className="small muted">
+            {item.clip ? '可在网页版用原图生成解析。' : '请先填入完整、可读的题干。'}
+          </p>
+        )}
         <Button
           kind="primary"
-          disabled={!item.text.trim() || !item.topic.trim()}
+          disabled={(!item.clip && (!item.text.trim() || fragmented(item.text))) || !item.topic.trim()}
           onClick={() =>
             save({
               ...item,
@@ -160,6 +177,8 @@ export default function Paper({ app }) {
     source = db.paper
   const key = c.id + '|' + app.mode
   const saved = app.drafts[key]
+  const damaged = source?.qs.some(brokenQuestion) || saved?.draft?.some(brokenQuestion)
+  const fileTitle = source?.name?.match(/^(.+)\.(?:pdf|docx|txt)$/i)?.[1]
   const initial = app.seed?.id === c.id ? [app.seed.topic].filter(Boolean) : null
   const [depth, setDepth] = useState(saved?.depth ?? 0)
   const range = depth ? reports.slice(-depth) : reports
@@ -167,14 +186,21 @@ export default function Paper({ app }) {
   const [focus, setFocus] = useState(initial?.length ? initial : saved?.topics || weakList(ms))
   const [limit, setLimit] = useState(saved?.limit || 5)
   const [name, setName] = useState(
-    saved?.name || (reports.at(-1)?.w.unit || '高中数学') + ' · 个性化练习',
+    saved?.name || (fileTitle || reports.at(-1)?.w.unit || '高中数学') + ' · 个性化练习',
   )
   const [minutes, setMinutes] = useState(saved?.minutes || 20)
   const [edit, setEdit] = useState(null),
     [preview, setPreview] = useState(null),
     [working, setWorking] = useState(false)
   const [showAll, setShowAll] = useState(false)
-  const [draft, setDraft] = useState(initial?.length ? null : saved?.draft || null)
+  const [draft, setDraft] = useState(() => {
+    if (initial?.length || !saved?.draft) return null
+    if (saved.paperVersion && saved.paperVersion !== source?.version) return null
+    const qs = saved.draft.map((q) =>
+      q.fromImage ? { ...q, fromImage: undefined, clip: source?.qs.find((x) => x.n === q.n)?.clip } : q,
+    )
+    return qs.some((q, i) => saved.draft[i].fromImage && !q.clip) ? null : qs
+  })
   const plan = selectPaper(source?.qs || [], ms, focus, Number(limit))
   const why =
     `依据${range.length} 次作业。` +
@@ -189,7 +215,21 @@ export default function Paper({ app }) {
   const setList = (qs, extra = {}) => {
     const order = sorted(qs)
     setDraft(order)
-    app.saveDraft(key, { topics: focus, depth, limit, draft: order, name, minutes, ...extra })
+    // A crop belongs to the original paper. Drafts across classes share the
+    // same image, so localStorage only needs to contain its bytes once.
+    const compact = order.map((q) =>
+      q.clip && q.origin === '原卷' ? { ...q, clip: undefined, fromImage: true } : q,
+    )
+    app.saveDraft(key, {
+      topics: focus,
+      depth,
+      limit,
+      draft: compact,
+      paperVersion: source?.version,
+      name,
+      minutes,
+      ...extra,
+    })
   }
   const change = (topics, delta = {}) => {
     setFocus(topics)
@@ -240,6 +280,23 @@ export default function Paper({ app }) {
       setWorking(false)
     }
   }
+  if (damaged)
+    return (
+      <Card>
+        <Heading title="这份原卷的公式需要重新读取" sub={source?.name} />
+        <p>
+          检测到旧版导入的公式错序，已暂停使用这些题目组卷。请重新选择原
+          PDF，系统会按题号截取原图，保留分式、根号和选项。
+        </p>
+        <div className="row">
+          <Button kind="primary" icon={FileUp} onClick={() => app.importBank()}>
+            重新导入原卷
+          </Button>
+          <Button onClick={() => app.importBank(source)}>手动校对原卷</Button>
+        </div>
+        <p className="muted small">重新确认后将更新统一练习和组卷草稿，班级成绩保持不变。</p>
+      </Card>
+    )
   return (
     <div className="stack">
       <Card>
@@ -376,7 +433,7 @@ export default function Paper({ app }) {
             {showAll &&
               original.map((q) => (
                 <div className="line" key={q.n}>
-                  第 {q.n} 题 · {q.topic}　<Formula value={q.text} />
+                  第 {q.n} 题 · {q.topic}　<Formula value={q.text} clip={q.clip} number={q.n} />
                 </div>
               ))}
           </>
@@ -400,10 +457,17 @@ export default function Paper({ app }) {
               」，因题量上限或题干重复未自动选入。请调整上限或从下方原卷添加。
             </p>
           )}
+          {draft.some((q) => q.clip) && (
+            <p className="small muted">
+              原图题会按原排版写入两份 Word。点题图可放大，左右滑动查看细节。
+            </p>
+          )}
           {cloud && draft.length > 0 && (
             <div className="row">
               <Solutions app={app} questions={draft} save={setList} />
-              <span className="small muted">按年级生成，核对后采用</span>
+              <span className="small muted">
+                {draft.some((q) => q.clip) ? '按原题图生成，确认后才会发送' : '按年级生成，核对后采用'}
+              </span>
             </div>
           )}
           {gaps.map((g) => (
@@ -443,11 +507,7 @@ export default function Paper({ app }) {
                   <Button icon={Trash2} kind="icon" aria-label="移除" onClick={() => remove(i)} />
                 </div>
               </div>
-              {q.clip ? (
-                <img className="sourceClip" src={q.clip.src} alt={'原卷第 ' + q.n + ' 题'} />
-              ) : (
-                <Formula value={q.text} />
-              )}
+              <Formula value={q.text} clip={q.clip} number={q.n} />
               <div className="muted small">
                 {q.reason} · {action(q.topic)}
               </div>
@@ -464,7 +524,8 @@ export default function Paper({ app }) {
               {available.map((q) => (
                 <div className="line row spread" key={q.n}>
                   <span>
-                    第 {q.n} 题　{q.text}
+                    第 {q.n} 题　
+                    <Formula value={q.text} clip={q.clip} number={q.n} />
                   </span>
                   <Button
                     icon={Plus}
@@ -529,11 +590,7 @@ export default function Paper({ app }) {
               <strong>
                 {i + 1}. {q.hard ? '选做' : '必做'}　
               </strong>
-              {q.clip ? (
-                <img className="sourceClip" src={q.clip.src} alt="题目原图" />
-              ) : (
-                <Formula value={q.text} />
-              )}
+              <Formula value={q.text} clip={q.clip} number={q.n} />
               {preview && (
                 <>
                   <p>

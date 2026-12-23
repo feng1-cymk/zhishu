@@ -677,6 +677,25 @@ footer span {
 .clipProof {
   padding-top: 14px;
 }
+.imageNotice {
+  background: #edf6ff;
+  border: 1px solid #cee3fb;
+  color: #1b508d;
+  padding: 14px 16px;
+  border-radius: 12px;
+  line-height: 1.65;
+}
+.imageNotice p {
+  margin: 4px 0;
+  font-size: 14px;
+}
+.displayedClip {
+  display: block;
+  min-width: 0;
+}
+.displayedClip .clipZoom .sourceClip {
+  max-width: 960px;
+}
 .clipScroll {
   width: 100%;
   max-width: 100%;
