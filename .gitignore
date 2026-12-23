@@ -4,6 +4,10 @@ dist/
 .env.local
 .runtime/
 .qa/
+.wrangler/
+.dev.vars*
+.env.*
+!.env.example
 *.log
 *.zip
 *.tmp

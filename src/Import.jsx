@@ -4,6 +4,10 @@ import { uid, topicSet, splitPaper, infer } from './core'
 import { paperFile, scoresFile, matchScores, checkedRows } from './files'
 import { Plus, Trash2, Check, Download } from 'lucide-react'
 import { template } from './template'
+import Scan from './Scan'
+import { cloud, generate } from './ai'
+import { scanGuide, parseScan } from './vision'
+import { proofread } from './proof'
 
 export function TopicsList({ app }) {
   const ts = new Set([
@@ -37,7 +41,60 @@ export default function Import({ app, config, close }) {
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   const [excelName, setExcelName] = useState(w?.rows?.length ? '已保存的成绩' : '')
-  const set = (i, delta) => setQs(qs.map((q, j) => (j === i ? { ...q, ...delta } : q)))
+  const [source, setSource] = useState(null)
+  const [photos, setPhotos] = useState({})
+  const [reviews, setReviews] = useState({})
+  const [retrying, retry] = useState(-1)
+  const [zoom, setZoom] = useState('')
+  const [suggested, suggest] = useState(null)
+  async function reread(q, i, clip) {
+    if (!confirm('仅将上方这道题的截图发送给 Cloudflare Workers AI。请确认截图中没有个人信息。')) return
+    setBusy(true)
+    retry(i)
+    setError('')
+    suggest(null)
+    try {
+      const result = await generate(
+        'scan',
+        scanGuide + '请放大阅读这道题并转录，编号为 ' + q.n + '。',
+        AbortSignal.timeout(80000),
+        clip.src,
+      )
+      const items = parseScan(result.answer, q.page)
+      if (items.length !== 1 || items[0].n !== q.n) throw Error('重读题号不匹配，原题已保留。')
+      const { question, note } = proofread(items[0], clip.proof)
+      suggest({ i, text: question.text, note })
+    } catch (e) {
+      setError(e instanceof TypeError ? '当前网络无法连接模型，请稍后再试。' : e.message)
+    } finally {
+      setBusy(false)
+      retry(-1)
+      app.refresh()
+    }
+  }
+  const set = (i, delta) =>
+    setQs(
+      qs.map((q, j) =>
+        j === i
+          ? { ...q, ...('text' in delta ? { answer: '', hint: '', clip: undefined } : {}), ...delta }
+          : q,
+      ),
+    )
+  function accept(data, images) {
+    suggest(null)
+    setPhotos(images)
+    const issues = {}
+    const checked = data.map((q) => {
+      const key = q.page + '-' + q.n
+      const { question, note, alternative } = proofread(q, images[key]?.proof)
+      if (note) issues[key] = { note, alternative }
+      return question
+    })
+    setReviews(issues)
+    setQs(input ? matchScores(checked, input) : checked)
+    setWarn('已应用 AI 识别结果。请检查原卷中的根号、分母、选项和题图，再保存。')
+    setError('')
+  }
   async function load(f, type) {
     setBusy(true)
     setError('')
@@ -50,10 +107,15 @@ export default function Import({ app, config, close }) {
       } else {
         const d = await paperFile(f)
         setRaw(d.text)
+        setSource(cloud && d.pages ? { file: f, pages: d.pages, id: uid() } : null)
+        setPhotos({})
+        setReviews({})
+        suggest(null)
         if (!isEdit || !name) nameSet(bank ? f.name : f.name.replace(/\.\w+$/, ''))
         setWarn(d.warn)
         if (!d.qs.length) {
-          setError('未识别到题号。请展开原文，以「1. 」开头分题后重新识别。')
+          setQs([])
+          if (!cloud || !d.pages) setError('未识别到题号。请展开原文，以「1. 」开头分题后重新识别。')
           return
         }
         setQs(input ? matchScores(d.qs, input) : d.qs)
@@ -150,7 +212,7 @@ export default function Import({ app, config, close }) {
       <div className="well stack">
         <div className="row">
           <FilePick
-            label={bank ? '选择 Word 或 PDF' : '上次作业原卷'}
+            label={bank ? '选择 Word、PDF 或 TXT' : '上次作业原卷'}
             accept=".docx,.pdf,.txt"
             load={(f) => load(f, 'paper')}
             disabled={busy}
@@ -164,7 +226,10 @@ export default function Import({ app, config, close }) {
             />
           )}
           <span className="muted small">
-            {busy ? '正在本机解析…' : '支持 .docx、文字型 PDF' + (bank ? '' : '、Excel .xlsx 和 CSV')}
+            {busy
+              ? '处理中…'
+              : (cloud ? '支持 .docx、TXT、文字或扫描 PDF' : '支持 .docx、TXT、文字型 PDF') +
+                (bank ? '' : '、Excel .xlsx 和 CSV')}
           </span>
         </div>
         <div className="row small">
@@ -185,7 +250,10 @@ export default function Import({ app, config, close }) {
             首张表需含「学号」与「第1题」等列。建议在「满分」行填写各题分值，否则将预填题面分值或观察到的最高分，请务必校正。空白表示缺分。请勿上传姓名或联系方式。
           </p>
         )}
-        <details open={!!raw && !qs.length}>
+        {source && (
+          <Scan key={source.id} source={source} app={app} accept={accept} lock={setBusy} busy={busy} />
+        )}
+        <details open={!!raw && !qs.length && !source}>
           <summary>粘贴题目或校正原文</summary>
           <textarea
             rows="6"
@@ -261,55 +329,154 @@ export default function Import({ app, config, close }) {
             : '请核对题号、分值和知识点，得分列以题号关联。保存后将重算本班组卷方案。'}
         </p>
       )}
+      {qs.some((q) => reviews[q.page + '-' + q.n]) && (
+        <div className="row">
+          <b className="small warmText">建议优先核对</b>
+          {qs.map(
+            (q, i) =>
+              reviews[q.page + '-' + q.n] && (
+                <Button
+                  key={i}
+                  kind="tint"
+                  onClick={() =>
+                    document.getElementById('review-' + i)?.scrollIntoView({ block: 'center' })
+                  }
+                >
+                  第 {q.n} 题
+                </Button>
+              ),
+          )}
+        </div>
+      )}
       <div className="editRows">
-        {qs.map((q, i) => (
-          <div className="editRow" key={i}>
-            <label>
-              题号
-              <input value={q.n} onChange={(e) => set(i, { n: e.target.value })} />
-            </label>
-            <label>
-              题干
-              <textarea
-                value={q.text}
-                rows="2"
-                placeholder="粘贴题干"
-                onChange={(e) => set(i, { text: e.target.value })}
-              />
-            </label>
-            <label>
-              考点
-              <input list="topics" value={q.topic} onChange={(e) => set(i, { topic: e.target.value })} />
-            </label>
-            {bank ? (
-              <label className="inline">
-                <input
-                  type="checkbox"
-                  checked={!!q.hard}
-                  onChange={(e) => set(i, { hard: e.target.checked })}
+        {qs.map((q, i) => {
+          const clip = photos[q.page + '-' + q.n] || q.clip
+          const review = reviews[q.page + '-' + q.n]
+          return (
+            <div className="questionProof" key={i} id={'review-' + i}>
+              {review && (
+                <div className="well stack compact">
+                  <b className="warmText small">{review.note}</b>
+                  {review.alternative && (
+                    <details>
+                      <summary>查看 AI 首次转录</summary>
+                      <p>{review.alternative}</p>
+                    </details>
+                  )}
+                  <Button
+                    kind="text"
+                    onClick={() => setReviews({ ...reviews, [q.page + '-' + q.n]: null })}
+                  >
+                    已对照原卷核实
+                  </Button>
+                </div>
+              )}
+              {clip && (
+                <div className="clipProof">
+                  <span className="small muted">第 {q.page} 页 · 原题截图</span>
+                  <div className="clipScroll">
+                    <button
+                      type="button"
+                      aria-label={'放大或还原第 ' + q.n + ' 题原图'}
+                      className={zoom === q.n ? 'clipZoomed' : 'clipZoom'}
+                      onClick={() => setZoom(zoom === q.n ? '' : q.n)}
+                    >
+                      <img className="sourceClip" src={clip.src} alt={'第 ' + q.n + ' 题原图'} />
+                    </button>
+                  </div>
+                  {cloud && (
+                    <Button kind="tint" disabled={busy} onClick={() => reread(q, i, clip)}>
+                      {retrying === i ? '正在放大识别…' : 'AI 放大重读这道题'}
+                    </Button>
+                  )}
+                  {suggested?.i === i && (
+                    <div className="well stack compact">
+                      <b>重读结果 · 请核对括号、根号和分式</b>
+                      {suggested.note && <span className="warmText small">{suggested.note}</span>}
+                      <p>{suggested.text}</p>
+                      <div className="row">
+                        <Button
+                          kind="primary"
+                          onClick={() => {
+                            set(i, { text: suggested.text })
+                            suggest(null)
+                          }}
+                        >
+                          替换这道题的文字
+                        </Button>
+                        <Button onClick={() => suggest(null)}>保留原文</Button>
+                      </div>
+                    </div>
+                  )}
+                  {bank && (
+                    <label className="inline">
+                      <input
+                        type="checkbox"
+                        checked={!!q.clip}
+                        onChange={(e) =>
+                          set(i, {
+                            clip: e.target.checked ? { src: clip.src, ratio: clip.ratio } : undefined,
+                          })
+                        }
+                      />
+                      确认截图完整且不含答案，保留原图用于出卷
+                    </label>
+                  )}
+                </div>
+              )}
+              <div className="editRow">
+                <label>
+                  题号
+                  <input value={q.n} onChange={(e) => set(i, { n: e.target.value })} />
+                </label>
+                <label>
+                  题干
+                  <textarea
+                    value={q.text}
+                    rows={q.page ? 4 : 2}
+                    placeholder="粘贴题干"
+                    onChange={(e) => set(i, { text: e.target.value })}
+                  />
+                </label>
+                <label>
+                  考点
+                  <input
+                    list="topics"
+                    value={q.topic}
+                    onChange={(e) => set(i, { topic: e.target.value })}
+                  />
+                </label>
+                {bank ? (
+                  <label className="inline">
+                    <input
+                      type="checkbox"
+                      checked={!!q.hard}
+                      onChange={(e) => set(i, { hard: e.target.checked })}
+                    />
+                    挑战
+                  </label>
+                ) : (
+                  <label>
+                    满分
+                    <input
+                      type="number"
+                      step=".5"
+                      min=".5"
+                      value={q.max}
+                      onChange={(e) => set(i, { max: e.target.value })}
+                    />
+                  </label>
+                )}
+                <Button
+                  kind="icon"
+                  aria-label={'删除第' + q.n + '题'}
+                  icon={Trash2}
+                  onClick={() => setQs(qs.filter((_, j) => j !== i))}
                 />
-                挑战
-              </label>
-            ) : (
-              <label>
-                满分
-                <input
-                  type="number"
-                  step=".5"
-                  min=".5"
-                  value={q.max}
-                  onChange={(e) => set(i, { max: e.target.value })}
-                />
-              </label>
-            )}
-            <Button
-              kind="icon"
-              aria-label={'删除第' + q.n + '题'}
-              icon={Trash2}
-              onClick={() => setQs(qs.filter((_, j) => j !== i))}
-            />
-          </div>
-        ))}
+              </div>
+            </div>
+          )
+        })}
       </div>
       <div className="modal-actions">
         {error && <p role="alert">{error}</p>}

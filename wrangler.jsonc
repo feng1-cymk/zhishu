@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "zhishu-math-ai",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ai": { "binding": "AI" },
+  "durable_objects": {
+    "bindings": [{ "name": "BUDGET", "class_name": "ClassroomBudget" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ClassroomBudget"] }],
+  "vars": {
+    "SITE": "https://feng1-cymk.github.io",
+    "DAILY_LIMIT": "80"
+  }
+}

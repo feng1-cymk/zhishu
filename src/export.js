@@ -3,6 +3,7 @@ import {
   Packer,
   Paragraph,
   TextRun,
+  ImageRun,
   HeadingLevel,
   Footer,
   PageNumber,
@@ -98,7 +99,22 @@ export async function exportPaper({ name, cls, teacher, draft, source, why, minu
       parts.push(heading(hard ? '选做挑战' : '必做练习'))
       for (const q of group) {
         const i = draft.indexOf(q) + 1
-        parts.push(line(i + '.  ' + q.text, 24, true))
+        if (q.clip) {
+          const data = Uint8Array.from(atob(q.clip.src.split(',')[1]), (c) => c.charCodeAt(0))
+          const width = Math.min(585, Math.round(705 / q.clip.ratio))
+          parts.push(
+            line(i + '.  （原卷第 ' + q.n + ' 题）', 22, true),
+            new Paragraph({
+              children: [
+                new ImageRun({
+                  type: 'jpg',
+                  data,
+                  transformation: { width, height: Math.round(width * q.clip.ratio) },
+                }),
+              ],
+            }),
+          )
+        } else parts.push(line(i + '.  ' + q.text, 24, true))
         if (teacher) {
           parts.push(
             line(

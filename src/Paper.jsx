@@ -15,18 +15,33 @@ import {
   FileText,
 } from 'lucide-react'
 import { mastery, weakList, pct, selectPaper, action } from './core'
+import { cloud } from './ai'
+import { solveText } from './vision'
+import Solutions, { Grade } from './Solutions'
 
 function Edit({ app, q, save, close }) {
   const [item, set] = useState(q)
+  const [grade, changeGrade] = useState('高一')
   function change(k, v) {
     set((x) => ({ ...x, [k]: v }))
   }
   return (
     <Modal title="核对题目与解答" close={close}>
+      {item.clip && (
+        <>
+          <img className="sourceClip" src={item.clip.src} alt="导出题图" />
+          <p className="small muted">本题按原图出卷。修改题干后将改为文字出卷，请重新核对解答。</p>
+        </>
+      )}
       <label>
         题干
-        <textarea rows="3" value={item.text} onChange={(e) => change('text', e.target.value)} />
+        <textarea
+          rows="3"
+          value={item.text}
+          onChange={(e) => set({ ...item, text: e.target.value, clip: undefined, aiSolved: false })}
+        />
       </label>
+      <Grade value={grade} change={changeGrade} />
       <label>
         对应考点
         <input value={item.topic} list="topics" onChange={(e) => change('topic', e.target.value)} />
@@ -38,7 +53,7 @@ function Edit({ app, q, save, close }) {
       <label>
         教师版解答
         <textarea
-          rows="4"
+          rows="8"
           value={item.answer || ''}
           onChange={(e) => change('answer', e.target.value)}
         />
@@ -56,11 +71,11 @@ function Edit({ app, q, save, close }) {
           app={app}
           task="solve"
           label="AI 拟写提示与解答"
-          summary={item.text}
+          summary={solveText(item, grade)}
           apply={(response) => {
             if (typeof response.answer !== 'string' || typeof response.hint !== 'string')
               throw Error('请重新生成。')
-            set((x) => ({ ...x, answer: response.answer, hint: response.hint }))
+            set((x) => ({ ...x, answer: response.answer, hint: response.hint, aiSolved: true }))
           }}
         />
         <Button
@@ -186,12 +201,10 @@ export default function Paper({ app }) {
     setList(plan.draft)
     app.notify('已优先选取 ' + plan.draft.length + ' 道原卷题，未自动补题。')
     requestAnimationFrame(() =>
-      document
-        .querySelector('.draft-anchor')
-        ?.scrollIntoView({
-          block: 'start',
-          behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth',
-        }),
+      document.querySelector('.draft-anchor')?.scrollIntoView({
+        block: 'start',
+        behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth',
+      }),
     )
   }
   const remove = (i) => setList(draft.filter((_, j) => j !== i))
@@ -387,6 +400,12 @@ export default function Paper({ app }) {
               」，因题量上限或题干重复未自动选入。请调整上限或从下方原卷添加。
             </p>
           )}
+          {cloud && draft.length > 0 && (
+            <div className="row">
+              <Solutions app={app} questions={draft} save={setList} />
+              <span className="small muted">按年级生成，核对后采用</span>
+            </div>
+          )}
           {gaps.map((g) => (
             <Gap key={g.topic} app={app} gap={g} add={add} />
           ))}
@@ -424,14 +443,18 @@ export default function Paper({ app }) {
                   <Button icon={Trash2} kind="icon" aria-label="移除" onClick={() => remove(i)} />
                 </div>
               </div>
-              <Formula value={q.text} />
+              {q.clip ? (
+                <img className="sourceClip" src={q.clip.src} alt={'原卷第 ' + q.n + ' 题'} />
+              ) : (
+                <Formula value={q.text} />
+              )}
               <div className="muted small">
                 {q.reason} · {action(q.topic)}
               </div>
               <details>
                 <summary>{q.answer ? '提示与答案' : '待补充解答'}</summary>
                 <p>提示　{q.hint || '待补充'}</p>
-                <p>答案　{q.answer || '可在校对中输入或调用 AI 拟写'}</p>
+                <p className="solutionText">答案　{q.answer || '可在校对中输入或调用 AI 拟写'}</p>
               </details>
             </div>
           ))}
@@ -506,13 +529,17 @@ export default function Paper({ app }) {
               <strong>
                 {i + 1}. {q.hard ? '选做' : '必做'}　
               </strong>
-              <Formula value={q.text} />
+              {q.clip ? (
+                <img className="sourceClip" src={q.clip.src} alt="题目原图" />
+              ) : (
+                <Formula value={q.text} />
+              )}
               {preview && (
                 <>
                   <p>
                     {q.reason} · {q.origin} {q.origin.startsWith('原卷') ? q.n : ''}
                   </p>
-                  <p>解答　{q.answer || '待教师补充核对'}</p>
+                  <p className="solutionText">解答　{q.answer || '待教师补充核对'}</p>
                 </>
               )}
             </div>

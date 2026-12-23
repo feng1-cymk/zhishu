@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { Button, Modal, Card, Wave, FilePick, Tag, Note, Empty, Formula, Heading, Online } from './ui'
 import { demo, blank } from './demo'
+import { cloud, provider, maxInputBytes } from './ai'
 import {
   history,
   validStore,
@@ -73,6 +74,15 @@ const logo = (
 const pages = import.meta.env.MODE === 'pages'
 const publishedRepo = 'https://github.com/feng1-cymk/zhishu'
 const path = 'zhishu-v1-'
+const fixedExamples = new Map(demo().classes.map((c) => [c.id, JSON.stringify(c.works)]))
+const initialStatus = cloud
+  ? { active: true, repo: publishedRepo, provider, remaining: null, maxInputBytes }
+  : { active: false, repo: pages ? publishedRepo : '' }
+function aiState(s) {
+  if (s.active && s.remaining == null) return '在线 AI · ' + s.provider
+  if (s.active) return '在线 AI · 今日余 ' + s.remaining + ' 次'
+  return '本地分析 · 在线 AI 未配置'
+}
 function initial() {
   const result = { demo: demo(), private: blank(), drafts: {}, mode: 'demo', ids: {}, warning: '' }
   for (const key of ['private', 'demo', 'drafts', 'ids', 'mode']) {
@@ -160,8 +170,49 @@ function Home({ app }) {
           ? '校对原卷知识点'
           : (q.rate < 0.8 ? '补练' : '回顾') + q.topic
   const tip = stats.find((t) => t.topic === q.topic)
+  const sample = cloud && app.demo && fixedExamples.get(c.id) === JSON.stringify(c.works) ? c.id : ''
+  const ask = (
+    <Online
+      key={c.id + r.w.id}
+      app={app}
+      sample={sample}
+      label={app.status.active ? 'AI 生成课堂追问' : '查看 AI 追问提示词'}
+      summary={[
+        '请给高中数学教师设计两句课堂追问，分别检验学生对关键条件和解题依据的理解。只根据下列数据提出假设，不要把假设当作已证实的错因。',
+        ...pair.map(
+          (x) =>
+            '第 ' +
+            x.n +
+            ' 题　' +
+            x.text +
+            '　满分人数 ' +
+            x.correct +
+            ' / ' +
+            x.count +
+            '，得分率 ' +
+            pct(x.rate),
+        ),
+        tip
+          ? '考点「' + q.topic + '」有 ' + tip.points.length + ' 次记录，加权得分率 ' + pct(tip.rate)
+          : '',
+      ].join('\n')}
+    />
+  )
   return (
     <div className="stack home">
+      {cloud && (
+        <div className="aiLaunch">
+          <div>
+            <b>AI 备课助手</b>
+            <p>
+              {sample
+                ? '用本班模拟数据，现场生成两句追问和一道复测题。'
+                : '核对原题和班级统计，确认后再发送给模型。'}
+            </p>
+          </div>
+          {ask}
+        </div>
+      )}
       <div className="cols tasks">
         {[false, true].map((one, i) => (
           <button
@@ -288,29 +339,13 @@ function Home({ app }) {
         </div>
       </Card>
       <div className="row spread quick">
-        <Online
-          app={app}
-          label={app.status.active ? 'AI 生成课堂追问' : '查看 AI 追问提示词'}
-          summary={[
-            '请给高中数学教师设计两句课堂追问，分别检验学生对关键条件和解题依据的理解。只根据下列数据提出假设，不要把假设当作已证实的错因。',
-            ...pair.map(
-              (x) =>
-                '第 ' +
-                x.n +
-                ' 题　' +
-                x.text +
-                '　满分人数 ' +
-                x.correct +
-                ' / ' +
-                x.count +
-                '，得分率 ' +
-                pct(x.rate),
-            ),
-            tip
-              ? '考点「' + q.topic + '」有 ' + tip.points.length + ' 次记录，加权得分率 ' + pct(tip.rate)
-              : '',
-          ].join('\n')}
-        />
+        {cloud ? (
+          <button className="btn text" onClick={() => app.manage()}>
+            {aiState(app.status)}
+          </button>
+        ) : (
+          ask
+        )}
         <div className="row">
           <Button icon={FileUp} onClick={() => app.importWork()}>
             导入作业
@@ -356,13 +391,7 @@ function About({ app, close }) {
         代码与界面由我借助 AI 工具共同开发。模拟班级只用于展示设计与验证流程，没有用于证明真实教学效果。
       </p>
       <div className="row spread">
-        <Tag>
-          {app.status.active
-            ? '在线 AI 可用 · 余 ' + app.status.remaining + ' 次'
-            : pages
-              ? '公开演示 · 本地分析与 AI 提示词'
-              : '本地演示 · 未接入在线模型'}
-        </Tag>
+        <Tag>{aiState(app.status)}</Tag>
         {app.status.repo ? (
           <a target="_blank" rel="noreferrer" href={app.status.repo}>
             GitHub 源码 ↗
@@ -503,11 +532,10 @@ function Manage({ app, close }) {
         )}
       </div>
       <p className="small muted">
-        在线 AI{' '}
-        {app.status.active
-          ? '已启用，今日剩余 ' + app.status.remaining + ' 次'
-          : '未配置，使用本地规则和教师校对'}
-        。原始文件仅在浏览器解析，发送题干或汇总前可预览修改。
+        {aiState(app.status)}
+        。仅内置模拟题支持一键生成。在线识题会在确认后发送所选页面图像。其他任务发送前可核对文字。原始文件与逐人小分保留在本机。
+        {cloud &&
+          '服务由 Cloudflare Workers AI 提供。全站每日最多 80 次，同一网络每日最多 24 次，每分钟 8 次。北京时间早上 8 点重置。'}
       </p>
       {error && <p role="alert">{error}</p>}
     </Modal>
@@ -525,7 +553,7 @@ function App() {
     [question, setQuestion] = useState(''),
     [seed, setSeed] = useState(null)
   const [modal, setModal] = useState(null),
-    [status, setStatus] = useState({ active: false, repo: pages ? publishedRepo : '' }),
+    [status, setStatus] = useState(initialStatus),
     [toast, setToast] = useState(''),
     [warning, warn] = useState(store.warning)
   const c = db.classes.find((x) => x.id === store.ids[mode]) || db.classes[0]
@@ -540,11 +568,18 @@ function App() {
     timer.current = setTimeout(() => setToast(''), 3100)
   }
   function refresh() {
-    if (pages || window.zhishuAssets) return
-    fetch('/api/status')
-      .then((x) => x.json())
-      .then(setStatus)
-      .catch(() => setStatus({ active: false }))
+    if (window.zhishuAssets) return
+    fetch(cloud + '/api/status', {
+      signal: AbortSignal.timeout(8000),
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
+      .then((x) => {
+        if (!x.ok) throw Error()
+        return x.json()
+      })
+      .then((data) => setStatus(cloud ? { ...initialStatus, remaining: data.remaining } : data))
+      .catch(() => setStatus(initialStatus))
   }
   useEffect(refresh, [])
   useEffect(() => {
@@ -742,13 +777,7 @@ function App() {
         <footer>
           <span>知数　/　高中数学教师工作台</span>
           <button onClick={() => setModal({ type: 'about' })}>我的设计思路</button>
-          <button onClick={app.manage}>
-            {status.active
-              ? '在线 AI · 余 ' + status.remaining + ' 次'
-              : pages
-                ? '本地分析 · AI 提示词'
-                : '本地分析 · 在线 AI 未配置'}
-          </button>
+          <button onClick={app.manage}>{cloud ? 'Gemma 4 · 查看试用额度' : aiState(status)}</button>
         </footer>
       </main>
       <TopicsList app={app} />

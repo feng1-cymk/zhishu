@@ -1,5 +1,7 @@
 import JSZip from 'jszip'
 import { splitPaper } from './core.js'
+import { anchors } from './vision.js'
+import { evidence } from './proof.js'
 
 export function download(body, name, type = 'application/json') {
   const url = URL.createObjectURL(body instanceof Blob ? body : new Blob([body], { type }))
@@ -61,7 +63,7 @@ async function word(file) {
       .join(' '),
   }
 }
-async function pdf(file) {
+async function openPDF(file) {
   const lib = await import('pdfjs-dist/build/pdf.mjs')
   const embedded = window.zhishuAssets
   if (embedded) {
@@ -81,11 +83,89 @@ async function pdf(file) {
         },
       }
     : { cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/' }
-  const doc = await lib.getDocument({
+  return lib.getDocument({
     data: await file.arrayBuffer(),
     ...resources,
     isEvalSupported: false,
   }).promise
+}
+export async function renderPaperPage(file, number) {
+  const doc = await openPDF(file)
+  try {
+    const page = await doc.getPage(number)
+    const unit = page.getViewport({ scale: 1 })
+    const viewport = page.getViewport({ scale: 1960 / Math.max(unit.width, unit.height) })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.ceil(viewport.width)
+    canvas.height = Math.ceil(viewport.height)
+    const ctx = canvas.getContext('2d', { alpha: false })
+    await page.render({ canvasContext: ctx, viewport, background: 'white' }).promise
+    const { items } = await page.getTextContent()
+    const marks = anchors(items, unit)
+    const clips = {}
+    const height = canvas.height,
+      width = canvas.width
+    if (marks.length) {
+      const bytes = ctx.getImageData(0, 0, width, height).data
+      const ink = new Uint16Array(height)
+      const rules = new Uint16Array(height)
+      for (let y = 0; y < height; y++) {
+        let run = 0
+        for (let x = 0; x < width; x += 3) {
+          if (bytes[(y * width + x) * 4] < 155) {
+            ink[y]++
+            run += 3
+            if (run > rules[y]) rules[y] = run
+          } else run = 0
+        }
+      }
+      for (let i = 0; i < marks.length; i++) {
+        const m = marks[i],
+          top = Math.max(0, Math.floor((m.y - 0.026) * height))
+        let end = Math.min(height, Math.floor(((marks[i + 1]?.y ?? 1) - 0.026) * height))
+        if (i === marks.length - 1 && top < height * 0.9) {
+          const lastRow = Math.floor(height * 0.955)
+          if (!ink.slice(lastRow - 10, lastRow + 10).some((v) => v > 2)) end = lastRow
+        }
+        while (end > top + 50 && ink[end - 1] < 2) end--
+        end = Math.min(height, end + 9)
+        const c = document.createElement('canvas')
+        c.width = Math.round(width * 0.92)
+        c.height = end - top
+        c.getContext('2d').drawImage(
+          canvas,
+          Math.round(0.04 * width),
+          top,
+          c.width,
+          c.height,
+          0,
+          0,
+          c.width,
+          c.height,
+        )
+        const src = c.toDataURL('image/jpeg', 0.9)
+        if (src.length < 850000) {
+          const section = items.filter((item) => {
+            if (!item.str?.trim()) return false
+            const y = (1 - item.transform[5] / unit.height) * height
+            return y >= top && y < end
+          })
+          const longRule = rules.subarray(top, end).some((v) => v > width * 0.06)
+          clips[m.n] = { src, ratio: c.height / c.width, proof: evidence(section, m.n, longRule) }
+        }
+      }
+    }
+    for (const quality of [0.94, 0.83, 0.7, 0.5]) {
+      const jpeg = canvas.toDataURL('image/jpeg', quality)
+      if (jpeg.length < 1400000) return { jpeg, clips }
+    }
+    throw Error('这一页图像过大，请压缩后重试。')
+  } finally {
+    await doc.destroy()
+  }
+}
+async function pdf(file) {
+  const doc = await openPDF(file)
   try {
     if (doc.numPages > 60) throw Error('一次最多处理 60 页，请拆分试卷。')
     let text = ''
@@ -99,7 +179,9 @@ async function pdf(file) {
         const [, , , , x, h] = item.transform
         if (y != null && (Math.abs(y - h) > Math.max(6, item.height * 0.68) || x < lastX - 40))
           text += '\n'
-        text += item.str
+        text += item.str.replace(/[\uf020-\uf07e]/g, (x) =>
+          String.fromCharCode(x.charCodeAt(0) - 0xf000),
+        )
         y = h
         lastX = x + item.width
         if (item.hasEOL) {
@@ -109,7 +191,13 @@ async function pdf(file) {
       }
       text += '\n'
     }
-    return { text, warn: '已提取 PDF 文字层，图形、多栏与数学符号请对照原卷核对。' }
+    return {
+      text,
+      pages: doc.numPages,
+      warn: text.trim()
+        ? '本地提取的文字可能丢失根号、分式和上下标，请对照原页检查。'
+        : '扫描件没有可用的文字层，可在在线版用 AI 识题。',
+    }
   } finally {
     await doc.destroy()
   }
@@ -124,7 +212,7 @@ export async function paperFile(file) {
         ? { text: await file.text(), warn: '' }
         : null
   if (!result) throw Error('支持 .docx、.pdf、.txt。旧版 .doc 请先另存为 .docx。')
-  if (!result.text.trim()) throw Error('未发现文字层。扫描件请先做文字识别，或粘贴带题号的文本。')
+  if (!result.text.trim() && !result.pages) throw Error('未发现文字，请粘贴带题号的文本。')
   if (result.text.length > 180000) throw Error('正文太长，请拆分后导入。')
   return { ...result, qs: splitPaper(result.text) }
 }

@@ -1,3 +1,4 @@
+import { cloud, generate, sampleDiscussion, payloadBytes } from './ai'
 import { instruction, readSuggestion } from './prompts.js'
 import React, { useState, useEffect, useRef } from 'react'
 import {
@@ -291,122 +292,202 @@ export function Trend({ rows, legend = '班级得分率', comparison = '班级�
     </div>
   )
 }
-export function Online({ app, summary, task = 'coach', label = '生成 AI 讲评建议', apply }) {
+export function Online({ app, summary, task = 'coach', label = '生成 AI 讲评建议', apply, sample }) {
   const [open, setOpen] = useState(false),
     [pasted, setPasted] = useState(''),
     [input, setInput] = useState(''),
     [msg, setMsg] = useState(''),
+    [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  const controller = useRef(null)
   const { status, refresh } = app
-  const canSend = status.active && status.remaining > 0
+  const canSend = status.active && (status.remaining == null || status.remaining > 0)
+  const bytes = payloadBytes(input)
+  const tooLong = bytes > status.maxInputBytes
+  const isExample = !!sample && input === summary
+  useEffect(() => () => controller.current?.abort(), [])
+  function close() {
+    controller.current?.abort()
+    controller.current = null
+    setOpen(false)
+    setBusy(false)
+  }
   function useReply(text) {
     try {
       apply(readSuggestion(text))
-      setOpen(false)
+      close()
     } catch (e) {
-      setMsg(e.message)
+      setError(e.message)
     }
   }
-  async function go() {
+  async function go(value) {
+    if (controller.current || !canSend || !value.trim()) return
+    const job = new AbortController()
+    controller.current = job
+    const timeout = setTimeout(() => job.abort(), 40000)
     setBusy(true)
     setMsg('')
+    setError('')
     try {
-      const res = await fetch('/api/advice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ task, summary: input }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw Error(json.error)
-      if (apply) {
-        useReply(json.answer)
-      } else setMsg(json.answer)
+      const data = await generate(task, value, job.signal)
+      if (controller.current !== job) return
+      if (apply) useReply(data.answer)
+      else setMsg(data.answer)
     } catch (e) {
-      setMsg(e.message)
+      if (controller.current !== job) return
+      setError(
+        e.name === 'AbortError'
+          ? '生成超时，请稍后再试。'
+          : e instanceof TypeError
+            ? '当前网络无法连接模型。可以重试，或将下方提示词复制到其他 AI 工具。'
+            : e.message,
+      )
     } finally {
-      setBusy(false)
+      clearTimeout(timeout)
+      if (controller.current === job) {
+        controller.current = null
+        setBusy(false)
+      }
       refresh()
+    }
+  }
+  function start() {
+    setInput(summary)
+    setPasted('')
+    setMsg('')
+    setError('')
+    setOpen(true)
+    if (sample && canSend) go(summary)
+    else if (status.active) refresh()
+  }
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text)
+      app.notify('已复制')
+    } catch {
+      setError('浏览器未允许复制，请直接选中内容复制。')
     }
   }
   return (
     <>
-      <Button
-        icon={Sparkles}
-        kind="tint"
-        onClick={() => {
-          setInput(summary)
-          setPasted('')
-          setMsg('')
-          setOpen(true)
-        }}
-      >
+      <Button icon={Sparkles} kind={sample ? 'primary' : 'tint'} onClick={start}>
         {label}
       </Button>
       {open && (
-        <Modal title={label} close={() => !busy && setOpen(false)}>
-          {canSend ? (
-            <p>
-              服务 {status.provider} · 今日剩余 {status.remaining}{' '}
-              次。仅发送任务说明和下方材料。请先移除身份信息。
-            </p>
-          ) : (
-            <Note title="当前使用本地分析">
-              {status.active ? '今日额度已用完。' : '在线模型尚未配置。'}
-              可先移除身份信息，再复制提示词到自己的 AI 工具。
-            </Note>
-          )}
-          <details>
-            <summary>查看任务说明</summary>
-            <p className="pre">{instruction(task)}</p>
-          </details>
-          <textarea
-            aria-label="发送前预览"
-            rows="8"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-          />
-          <div className="row">
-            <Button
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(instruction(task) + '\n\n' + input)
-                  app.notify('已复制')
-                } catch {
-                  app.notify('请直接选中内容复制')
-                }
-              }}
-            >
-              复制完整提示词
-            </Button>
-            {canSend && (
-              <Button kind="primary" disabled={busy || !status.remaining || !input.trim()} onClick={go}>
-                {busy ? '生成中…' : '确认发送'}
+        <Modal title={label} close={close}>
+          <div className="aiContent stack">
+            {status.active && (
+              <div className="row spread small muted">
+                <span>{status.provider}</span>
+                {status.remaining != null && <span>全站今日余 {status.remaining} 次</span>}
+              </div>
+            )}
+            {busy && (
+              <div className="aiWait" role="status">
+                <span />
+                正在根据{sample ? '模拟班级的作业表现' : '已确认的材料'}生成，请稍候…
+              </div>
+            )}
+            {msg && (
+              <div aria-live="polite">
+                <Note title="AI 实时生成 · 请教师核对">
+                  <p className="pre">{msg}</p>
+                </Note>
+              </div>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {!canSend && !busy && !msg && (
+              <Note title={status.active ? '今日额度已用完' : '当前使用本地分析'}>
+                {status.active
+                  ? cloud
+                    ? '北京时间早上 8 点恢复。'
+                    : '次日恢复。'
+                  : '在线模型尚未配置。'}
+                可以复制提示词到自己的 AI 工具。
+              </Note>
+            )}
+            {isExample && !busy && !msg && (error || !canSend) && (
+              <Note title="教研示例 · 非实时生成">
+                <p className="pre">{sampleDiscussion(sample)}</p>
+              </Note>
+            )}
+            {msg && (
+              <div className="row">
+                <Button kind="primary" onClick={() => copy(msg)}>
+                  复制讲评建议
+                </Button>
+                {canSend && <Button onClick={() => go(input)}>再生成一版</Button>}
+              </div>
+            )}
+            {isExample && (
+              <p className="small muted">仅使用内置示例题和模拟班级汇总。可修改下方材料后重新生成。</p>
+            )}
+            <details open={!sample && !busy && !msg}>
+              <summary>{sample ? '查看或修改生成依据' : '核对发送内容'}</summary>
+              <div className="stack compact">
+                <p className="small">
+                  仅发送任务说明与下方文字。请先移除姓名、编号等可识别信息。不会发送原始文件。
+                </p>
+                <details>
+                  <summary>查看任务说明</summary>
+                  <p className="pre">{instruction(task, !!cloud)}</p>
+                </details>
+                <textarea
+                  disabled={busy}
+                  aria-label="发送前预览"
+                  rows="7"
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    setMsg('')
+                    setError('')
+                  }}
+                />
+                {tooLong && (
+                  <p role="alert">
+                    本次材料 {bytes} 字节，已超过 {status.maxInputBytes} 字节。请缩短或分批处理。
+                  </p>
+                )}
+                <div className="row">
+                  {canSend && (
+                    <Button
+                      kind="primary"
+                      disabled={busy || !input.trim() || tooLong}
+                      onClick={() => go(input)}
+                    >
+                      {busy ? '生成中…' : '确认发送'}
+                    </Button>
+                  )}
+                  <Button onClick={() => copy(instruction(task) + '\n\n' + input)}>
+                    复制完整提示词
+                  </Button>
+                </div>
+              </div>
+            </details>
+            {canSend && isExample && error && !busy && (
+              <Button kind="primary" onClick={() => go(input)}>
+                重新连接模型
               </Button>
             )}
+            {apply && (
+              <details>
+                <summary>粘贴其他 AI 工具的回复</summary>
+                <label>
+                  请粘贴完整 JSON，应用后仍需校对
+                  <textarea
+                    rows="4"
+                    maxLength={32000}
+                    value={pasted}
+                    aria-label="AI 回复"
+                    onChange={(e) => setPasted(e.target.value)}
+                  />
+                </label>
+                <Button kind="tint" disabled={busy || !pasted.trim()} onClick={() => useReply(pasted)}>
+                  填入待核内容
+                </Button>
+              </details>
+            )}
           </div>
-          {apply && (
-            <details>
-              <summary>粘贴其他 AI 工具的回复</summary>
-              <label>
-                请粘贴完整 JSON，应用后仍需校对
-                <textarea
-                  rows="4"
-                  maxLength={32000}
-                  value={pasted}
-                  aria-label="AI 回复"
-                  onChange={(e) => setPasted(e.target.value)}
-                />
-              </label>
-              <Button kind="tint" disabled={busy || !pasted.trim()} onClick={() => useReply(pasted)}>
-                填入待核内容
-              </Button>
-            </details>
-          )}
-          {msg && (
-            <Note title={apply ? '请核对返回内容' : '讲评建议 · 待核对'}>
-              <p className="pre">{msg}</p>
-            </Note>
-          )}
         </Modal>
       )}
     </>

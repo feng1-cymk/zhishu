@@ -372,6 +372,7 @@ function Questions({ r, app }) {
             查看知识点
           </Button>
         </Heading>
+        {q.clip && <img className="sourceClip" src={q.clip.src} alt="原题截图" />}
         <Formula value={q.text || '未录入题干，可在「校对作业」中补全。'} />
         {q.answer && (
           <details>

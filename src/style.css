@@ -596,6 +596,184 @@ footer span {
 .quick {
   font-size: 13px;
 }
+.aiLaunch {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 21px;
+  border: 1px solid #d5e0fc;
+  background: linear-gradient(105deg, #eff5ff, #f3f0ff);
+  color: #233f87;
+  border-radius: 16px;
+}
+.aiLaunch > div > p {
+  color: #506487;
+  font-size: 13px;
+  margin: 4px 0 0;
+}
+.aiLaunch > button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.aiContent {
+  color: var(--ink);
+  font-size: 14px;
+}
+.scanBox {
+  border: 1px solid #cddcf9;
+  background: white;
+  border-radius: 14px;
+  padding: 16px;
+  min-width: 0;
+}
+.scanBox .scanPages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scanPages input {
+  width: 112px;
+}
+.scanThumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.scanThumbs a {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 12px;
+  cursor: zoom-in;
+}
+.scanThumbs img {
+  width: auto;
+  height: 133px;
+  max-width: 100%;
+  object-fit: contain;
+  border: 1px solid var(--hair);
+}
+.scanThumbs a.zoomed {
+  width: 100%;
+  cursor: zoom-out;
+}
+.scanThumbs a.zoomed img {
+  width: 100%;
+  height: auto;
+}
+.sourceClip {
+  display: block;
+  width: 100%;
+  max-width: 800px;
+  height: auto;
+  margin: 8px 0;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+}
+.clipProof {
+  padding-top: 14px;
+}
+.clipScroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.clipZoom,
+.clipZoomed {
+  display: block;
+  padding: 0;
+  width: 100%;
+  cursor: zoom-in;
+}
+.clipZoomed {
+  width: 1160px;
+  cursor: zoom-out;
+}
+.clipZoomed .sourceClip {
+  max-width: 100%;
+}
+.clipProof .inline,
+.scanBox .inline {
+  display: flex;
+  line-height: 1.6;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+}
+.solutionText,
+.solutionReview p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.85;
+}
+.solutionReview {
+  border-block-start: 1px solid var(--hair);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.solutionReview .well {
+  background: var(--wash);
+  color: var(--ink);
+}
+.aiContent .pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.9;
+}
+.home .aiContent .note {
+  min-height: 0;
+}
+.aiContent details .stack {
+  margin-top: 12px;
+}
+.aiWait {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 19px;
+  background: #f1f5fe;
+  border-radius: 12px;
+  color: #244fa7;
+}
+.aiWait > span {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  border: 2px solid #ccdbfb;
+  border-top-color: var(--key);
+  border-radius: 50%;
+  animation: rotateWait 1s linear infinite;
+}
+@keyframes rotateWait {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 710px) {
+  .aiLaunch {
+    gap: 8px;
+    padding: 13px;
+    flex-wrap: wrap;
+  }
+  .aiLaunch > div {
+    display: contents;
+  }
+  .aiLaunch > div > p {
+    order: 3;
+    margin: 0;
+    font-size: 12px;
+  }
+  .aiLaunch > button {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+}
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));

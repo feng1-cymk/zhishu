@@ -271,7 +271,14 @@ export function validStore(x) {
     q.n.length > 0 &&
     Number.isFinite(q.max) &&
     q.max > 0 &&
-    ['answer', 'hint'].every((k) => q[k] == null || str(q[k]))
+    ['answer', 'hint'].every((k) => q[k] == null || str(q[k])) &&
+    (!q.clip ||
+      (str(q.clip.src) &&
+        q.clip.src.startsWith('data:image/jpeg;base64,/9j/') &&
+        q.clip.src.length < 850000 &&
+        Number.isFinite(q.clip.ratio) &&
+        q.clip.ratio > 0 &&
+        q.clip.ratio < 8))
   const list = (qs) =>
     Array.isArray(qs) &&
     qs.length > 0 &&
